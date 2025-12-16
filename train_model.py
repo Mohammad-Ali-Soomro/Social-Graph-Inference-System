@@ -266,6 +266,16 @@ def train_model():
     best_val_auc = 0
     best_model_state = None
     
+    # Training history for visualization
+    history = {
+        'epoch': [],
+        'loss': [],
+        'train_auc': [],
+        'train_acc': [],
+        'val_auc': [],
+        'val_acc': []
+    }
+    
     for epoch in range(1, EPOCHS + 1):
         # Train
         loss = train_epoch(model, optimizer, criterion, train_data)
@@ -273,6 +283,14 @@ def train_model():
         # Evaluate
         train_auc, train_acc = evaluate(model, train_data)
         val_auc, val_acc = evaluate(model, val_data)
+        
+        # Record history
+        history['epoch'].append(epoch)
+        history['loss'].append(loss)
+        history['train_auc'].append(train_auc)
+        history['train_acc'].append(train_acc)
+        history['val_auc'].append(val_auc)
+        history['val_acc'].append(val_acc)
         
         # Save best model
         if val_auc > best_val_auc:
@@ -326,6 +344,12 @@ def train_model():
             'reverse_mapping': data.reverse_mapping
         }, f)
     print(f"   ✓ Node mapping saved to: {mapping_path}")
+    
+    # Save training history for visualization
+    history_path = 'models/training_history.pkl'
+    with open(history_path, 'wb') as f:
+        pickle.dump(history, f)
+    print(f"   ✓ Training history saved to: {history_path}")
     
     print("\n" + "=" * 60)
     print("✅ Training Complete!")

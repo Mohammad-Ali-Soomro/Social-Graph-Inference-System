@@ -141,6 +141,112 @@ def get_node_info(G: nx.Graph, student_id: int) -> dict:
     }
 
 
+def detect_communities(G: nx.Graph) -> dict:
+    """
+    Detect communities in the graph using Louvain algorithm.
+    
+    Args:
+        G: NetworkX Graph object
+        
+    Returns:
+        Dictionary with community detection results:
+        - communities: dict mapping node_id -> community_id
+        - num_communities: number of detected communities
+        - community_sizes: dict mapping community_id -> size
+        - modularity: modularity score of the partition
+        - community_info: detailed info about each community
+    """
+    # Use Louvain community detection
+    from networkx.algorithms.community import louvain_communities
+    
+    # Detect communities
+    communities_list = louvain_communities(G, seed=42, resolution=1.0)
+    
+    # Create node to community mapping
+    node_to_community = {}
+    for community_id, community in enumerate(communities_list):
+        for node in community:
+            node_to_community[node] = community_id
+    
+    # Calculate community sizes
+    community_sizes = {}
+    for comm_id in range(len(communities_list)):
+        community_sizes[comm_id] = len(communities_list[comm_id])
+    
+    # Calculate modularity
+    modularity = nx.algorithms.community.modularity(G, communities_list)
+    
+    # Get detailed info about each community
+    community_info = []
+    for comm_id, community in enumerate(communities_list):
+        members = list(community)
+        
+        # Count departments, batches, societies in this community
+        depts = {}
+        batches = {}
+        societies = {}
+        
+        for node in members:
+            attrs = G.nodes[node]
+            dept = attrs.get('dept', 'Unknown')
+            batch = attrs.get('batch', 'Unknown')
+            society = attrs.get('society', 'Unknown')
+            
+            depts[dept] = depts.get(dept, 0) + 1
+            batches[batch] = batches.get(batch, 0) + 1
+            societies[society] = societies.get(society, 0) + 1
+        
+        # Find dominant attributes
+        dominant_dept = max(depts.items(), key=lambda x: x[1])
+        dominant_batch = max(batches.items(), key=lambda x: x[1])
+        dominant_society = max(societies.items(), key=lambda x: x[1])
+        
+        community_info.append({
+            'community_id': comm_id,
+            'size': len(members),
+            'dominant_dept': f"{dominant_dept[0]} ({dominant_dept[1]} students)",
+            'dominant_batch': f"{dominant_batch[0]} ({dominant_batch[1]} students)",
+            'dominant_society': f"{dominant_society[0]} ({dominant_society[1]} students)",
+            'members': members[:10]  # First 10 members
+        })
+    
+    return {
+        'communities': node_to_community,
+        'num_communities': len(communities_list),
+        'community_sizes': community_sizes,
+        'modularity': round(modularity, 4),
+        'community_info': community_info
+    }
+
+
+def get_community_summary(G: nx.Graph) -> pd.DataFrame:
+    """
+    Get a summary DataFrame of detected communities.
+    
+    Args:
+        G: NetworkX Graph object
+        
+    Returns:
+        DataFrame with community summary
+    """
+    result = detect_communities(G)
+    
+    data = []
+    for info in result['community_info']:
+        data.append({
+            'Community': info['community_id'],
+            'Size': info['size'],
+            'Dominant Dept': info['dominant_dept'],
+            'Dominant Batch': info['dominant_batch'],
+            'Dominant Society': info['dominant_society']
+        })
+    
+    df = pd.DataFrame(data)
+    df = df.sort_values('Size', ascending=False).reset_index(drop=True)
+    
+    return df
+
+
 if __name__ == "__main__":
     print("🔗 Graph Utilities Test")
     print("=" * 50)

@@ -4,13 +4,15 @@ Visualizes the social network and provides AI-powered friend recommendations.
 """
 
 import os
+import pickle
 import streamlit as st
 import streamlit.components.v1 as components
 import pandas as pd
+import matplotlib.pyplot as plt
 from pyvis.network import Network
 import tempfile
 
-from graph_utils import load_graph, get_graph_stats, get_centrality_measures, get_node_info
+from graph_utils import load_graph, get_graph_stats, get_centrality_measures, get_node_info, detect_communities, get_community_summary
 from inference import (
     load_trained_model, 
     load_encoders, 
@@ -43,6 +45,33 @@ DEPARTMENT_COLORS = {
     'BBA': '#45B7D1',
     'Psychology': '#96CEB4'
 }
+
+# Community colors
+COMMUNITY_COLORS = [
+    '#FF6B6B', '#4ECDC4', '#45B7D1', '#96CEB4', '#FFD93D',
+    '#C9B1FF', '#FF9F43', '#74B9FF', '#A29BFE', '#FD79A8',
+    '#55EFC4', '#FDCB6E', '#E17055', '#00CEC9', '#6C5CE7'
+]
+
+
+@st.cache_data
+def load_training_history():
+    """Load training history for visualization."""
+    history_path = 'models/training_history.pkl'
+    if os.path.exists(history_path):
+        with open(history_path, 'rb') as f:
+            return pickle.load(f)
+    return None
+
+
+@st.cache_data
+def load_baseline_results():
+    """Load baseline ML comparison results."""
+    try:
+        from ml_baseline import run_baseline_comparison
+        return run_baseline_comparison()
+    except Exception as e:
+        return None
 
 
 @st.cache_resource
@@ -288,7 +317,14 @@ def main():
     # ==================== MAIN AREA ====================
     
     # Create tabs
-    tab1, tab2, tab3 = st.tabs(["🌐 Network Visualization", "🤖 AI Recommendations", "📈 Analytics"])
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+        "🌐 Network Visualization", 
+        "🤖 AI Recommendations", 
+        "📈 Analytics",
+        "📊 Training Progress",
+        "⚖️ ML Comparison",
+        "🏘️ Communities"
+    ])
     
     # ==================== TAB 1: Network Visualization ====================
     with tab1:
@@ -471,6 +507,329 @@ def main():
                             st.info("📊 Moderate probability of connection.")
                         else:
                             st.info("📉 Low probability of connection.")
+    
+    # ==================== TAB 4: Training Progress ====================
+    with tab4:
+        st.header("📊 Training Progress Visualization")
+        st.markdown("*Visualize the GNN model's learning progress over training epochs*")
+        
+        history = load_training_history()
+        
+        if history:
+            # Loss curve
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                st.subheader("Training Loss")
+                fig1, ax1 = plt.subplots(figsize=(8, 5))
+                ax1.plot(history['epoch'], history['loss'], 'b-', linewidth=2)
+                ax1.set_xlabel('Epoch', fontsize=12)
+                ax1.set_ylabel('Loss (BCE)', fontsize=12)
+                ax1.set_title('Training Loss Over Time', fontsize=14)
+                ax1.grid(True, alpha=0.3)
+                ax1.fill_between(history['epoch'], history['loss'], alpha=0.3)
+                st.pyplot(fig1)
+                plt.close()
+            
+            with col2:
+                st.subheader("AUC Score Progression")
+                fig2, ax2 = plt.subplots(figsize=(8, 5))
+                ax2.plot(history['epoch'], history['train_auc'], 'g-', linewidth=2, label='Train AUC')
+                ax2.plot(history['epoch'], history['val_auc'], 'r-', linewidth=2, label='Validation AUC')
+                ax2.set_xlabel('Epoch', fontsize=12)
+                ax2.set_ylabel('AUC Score', fontsize=12)
+                ax2.set_title('AUC Score Over Training', fontsize=14)
+                ax2.legend()
+                ax2.grid(True, alpha=0.3)
+                st.pyplot(fig2)
+                plt.close()
+            
+            # Accuracy curves
+            col3, col4 = st.columns(2)
+            
+            with col3:
+                st.subheader("Accuracy Progression")
+                fig3, ax3 = plt.subplots(figsize=(8, 5))
+                ax3.plot(history['epoch'], history['train_acc'], 'b-', linewidth=2, label='Train Accuracy')
+                ax3.plot(history['epoch'], history['val_acc'], 'orange', linewidth=2, label='Validation Accuracy')
+                ax3.set_xlabel('Epoch', fontsize=12)
+                ax3.set_ylabel('Accuracy', fontsize=12)
+                ax3.set_title('Accuracy Over Training', fontsize=14)
+                ax3.legend()
+                ax3.grid(True, alpha=0.3)
+                st.pyplot(fig3)
+                plt.close()
+            
+            with col4:
+                st.subheader("Training Summary")
+                
+                # Final metrics
+                final_epoch = history['epoch'][-1]
+                final_loss = history['loss'][-1]
+                final_train_auc = history['train_auc'][-1]
+                final_val_auc = history['val_auc'][-1]
+                best_val_auc = max(history['val_auc'])
+                best_epoch = history['epoch'][history['val_auc'].index(best_val_auc)]
+                
+                st.metric("Total Epochs", final_epoch)
+                st.metric("Final Loss", f"{final_loss:.4f}")
+                st.metric("Best Validation AUC", f"{best_val_auc:.4f}", delta=f"@ Epoch {best_epoch}")
+                st.metric("Final Train vs Val Gap", f"{(final_train_auc - final_val_auc):.4f}")
+                
+                if final_train_auc - final_val_auc > 0.1:
+                    st.warning("⚠️ Possible overfitting detected (train >> val)")
+                else:
+                    st.success("✅ Model shows good generalization!")
+        else:
+            st.warning("⚠️ Training history not found. Please retrain the model to see training progress.")
+            st.info("Run `python train_model.py` to train the model and generate training history.")
+    
+    # ==================== TAB 5: ML Comparison ====================
+    with tab5:
+        st.header("⚖️ ML Baseline Comparison")
+        st.markdown("*Compare GraphSAGE GNN with traditional ML models for link prediction*")
+        
+        with st.spinner("Running baseline comparison (this may take a moment)..."):
+            baseline_results = load_baseline_results()
+        
+        if baseline_results:
+            results_df = baseline_results['results']
+            
+            # Add GNN results from checkpoint
+            gnn_row = pd.DataFrame([{
+                'Model': 'GraphSAGE (GNN)',
+                'AUC': round(checkpoint['test_auc'], 4),
+                'Accuracy': round(checkpoint['test_acc'], 4),
+                'True Negatives': '-',
+                'False Positives': '-',
+                'False Negatives': '-',
+                'True Positives': '-'
+            }])
+            
+            comparison_df = pd.concat([results_df, gnn_row], ignore_index=True)
+            
+            # Display comparison table
+            st.subheader("📋 Model Comparison Results")
+            st.dataframe(comparison_df[['Model', 'AUC', 'Accuracy']], use_container_width=True)
+            
+            # Bar chart comparison
+            col1, col2 = st.columns(2)
+            
+            with col1:
+                st.subheader("AUC Score Comparison")
+                fig_auc, ax_auc = plt.subplots(figsize=(8, 5))
+                models = comparison_df['Model'].tolist()
+                aucs = comparison_df['AUC'].tolist()
+                colors = ['#4ECDC4', '#FF6B6B', '#45B7D1']
+                bars = ax_auc.barh(models, aucs, color=colors)
+                ax_auc.set_xlabel('AUC Score', fontsize=12)
+                ax_auc.set_title('Model AUC Comparison', fontsize=14)
+                ax_auc.set_xlim(0, 1)
+                
+                # Add value labels
+                for bar, val in zip(bars, aucs):
+                    ax_auc.text(val + 0.01, bar.get_y() + bar.get_height()/2, 
+                              f'{val:.4f}', va='center', fontsize=10)
+                
+                st.pyplot(fig_auc)
+                plt.close()
+            
+            with col2:
+                st.subheader("Accuracy Comparison")
+                fig_acc, ax_acc = plt.subplots(figsize=(8, 5))
+                accs = comparison_df['Accuracy'].tolist()
+                bars = ax_acc.barh(models, accs, color=colors)
+                ax_acc.set_xlabel('Accuracy', fontsize=12)
+                ax_acc.set_title('Model Accuracy Comparison', fontsize=14)
+                ax_acc.set_xlim(0, 1)
+                
+                # Add value labels
+                for bar, val in zip(bars, accs):
+                    ax_acc.text(val + 0.01, bar.get_y() + bar.get_height()/2, 
+                              f'{val:.4f}', va='center', fontsize=10)
+                
+                st.pyplot(fig_acc)
+                plt.close()
+            
+            # Feature importance
+            st.subheader("📊 Feature Importance (Random Forest)")
+            if 'feature_importance' in baseline_results:
+                rf_importance = baseline_results['feature_importance'].get('Random Forest')
+                if rf_importance is not None:
+                    fig_imp, ax_imp = plt.subplots(figsize=(10, 5))
+                    features = rf_importance['Feature'].tolist()
+                    importance = rf_importance['Importance'].tolist()
+                    
+                    bars = ax_imp.barh(features, importance, color='#4ECDC4')
+                    ax_imp.set_xlabel('Importance', fontsize=12)
+                    ax_imp.set_title('Feature Importance for Link Prediction', fontsize=14)
+                    
+                    for bar, val in zip(bars, importance):
+                        ax_imp.text(val + 0.01, bar.get_y() + bar.get_height()/2, 
+                                  f'{val:.4f}', va='center', fontsize=9)
+                    
+                    st.pyplot(fig_imp)
+                    plt.close()
+            
+            # Analysis
+            st.subheader("🔍 Analysis")
+            
+            best_model = comparison_df.loc[comparison_df['AUC'].idxmax(), 'Model']
+            best_auc = comparison_df['AUC'].max()
+            
+            if 'GNN' in best_model:
+                st.success(f"🏆 **GraphSAGE GNN** achieves the best performance with AUC of **{best_auc:.4f}**!")
+                st.markdown("""
+                **Why GNN performs better:**
+                - GNNs leverage the **graph structure** to learn node representations
+                - Message passing captures **multi-hop relationships**
+                - Node embeddings encode **structural information** beyond hand-crafted features
+                """)
+            else:
+                st.info(f"🏆 **{best_model}** achieves the best AUC of **{best_auc:.4f}**")
+                st.markdown("""
+                **Possible reasons:**
+                - The hand-crafted edge features (Jaccard, Adamic-Adar) may be capturing key signals
+                - The graph may not have complex structural patterns that GNNs excel at
+                - More training data or hyperparameter tuning could improve GNN performance
+                """)
+        else:
+            st.error("Could not run baseline comparison. Please ensure ml_baseline.py exists.")
+    
+    # ==================== TAB 6: Communities ====================
+    with tab6:
+        st.header("🏘️ Community Detection")
+        st.markdown("*Discover natural clusters in the social network using Louvain algorithm*")
+        
+        # Detect communities
+        with st.spinner("Detecting communities..."):
+            community_results = detect_communities(graph)
+        
+        # Summary metrics
+        col1, col2, col3 = st.columns(3)
+        
+        with col1:
+            st.metric("Communities Detected", community_results['num_communities'])
+        with col2:
+            st.metric("Modularity Score", f"{community_results['modularity']:.4f}")
+        with col3:
+            largest_comm = max(community_results['community_sizes'].values())
+            st.metric("Largest Community", f"{largest_comm} students")
+        
+        st.markdown("---")
+        
+        # Community summary table
+        st.subheader("📋 Community Summary")
+        community_df = get_community_summary(graph)
+        st.dataframe(community_df, use_container_width=True)
+        
+        # Community size distribution
+        col1, col2 = st.columns(2)
+        
+        with col1:
+            st.subheader("Community Size Distribution")
+            sizes = list(community_results['community_sizes'].values())
+            comm_ids = [f"C{i}" for i in community_results['community_sizes'].keys()]
+            
+            fig_sizes, ax_sizes = plt.subplots(figsize=(8, 5))
+            colors = [COMMUNITY_COLORS[i % len(COMMUNITY_COLORS)] for i in range(len(sizes))]
+            bars = ax_sizes.bar(comm_ids, sizes, color=colors)
+            ax_sizes.set_xlabel('Community', fontsize=12)
+            ax_sizes.set_ylabel('Number of Students', fontsize=12)
+            ax_sizes.set_title('Students per Community', fontsize=14)
+            
+            for bar, val in zip(bars, sizes):
+                ax_sizes.text(bar.get_x() + bar.get_width()/2, val + 1, 
+                            str(val), ha='center', va='bottom', fontsize=9)
+            
+            st.pyplot(fig_sizes)
+            plt.close()
+        
+        with col2:
+            st.subheader("Community Network Visualization")
+            
+            # Create community-colored network
+            net_comm = Network(
+                height="400px",
+                width="100%",
+                bgcolor="#ffffff",
+                font_color="#333333"
+            )
+            
+            net_comm.set_options("""
+            {
+                "physics": {
+                    "forceAtlas2Based": {
+                        "gravitationalConstant": -30,
+                        "centralGravity": 0.005,
+                        "springLength": 80
+                    },
+                    "solver": "forceAtlas2Based",
+                    "stabilization": {"iterations": 100}
+                }
+            }
+            """)
+            
+            # Sample nodes for visualization
+            import random
+            random.seed(42)
+            all_nodes = list(graph.nodes())
+            sample_nodes = set(random.sample(all_nodes, min(100, len(all_nodes))))
+            
+            communities = community_results['communities']
+            
+            for node in sample_nodes:
+                node_int = int(node)
+                comm_id = communities.get(node, 0)
+                color = COMMUNITY_COLORS[comm_id % len(COMMUNITY_COLORS)]
+                
+                attrs = graph.nodes[node]
+                title = f"ID: {node}<br>Community: {comm_id}<br>Dept: {attrs.get('dept')}"
+                
+                net_comm.add_node(node_int, title=title, color=color, size=10)
+            
+            for edge in graph.edges():
+                e0, e1 = int(edge[0]), int(edge[1])
+                if e0 in sample_nodes and e1 in sample_nodes:
+                    net_comm.add_edge(e0, e1, color='#CCCCCC', width=0.3)
+            
+            render_pyvis_network(net_comm)
+        
+        # Community details expander
+        st.subheader("🔍 Community Details")
+        
+        selected_comm = st.selectbox(
+            "Select a community to explore:",
+            [f"Community {i}" for i in range(community_results['num_communities'])]
+        )
+        
+        comm_idx = int(selected_comm.split(" ")[1])
+        comm_info = community_results['community_info'][comm_idx]
+        
+        col1, col2, col3 = st.columns(3)
+        with col1:
+            st.markdown(f"**Size:** {comm_info['size']} students")
+            st.markdown(f"**Dominant Dept:** {comm_info['dominant_dept']}")
+        with col2:
+            st.markdown(f"**Dominant Batch:** {comm_info['dominant_batch']}")
+            st.markdown(f"**Dominant Society:** {comm_info['dominant_society']}")
+        with col3:
+            st.markdown("**Sample Members:**")
+            for member in comm_info['members'][:5]:
+                name = graph.nodes[member].get('name', 'Unknown')
+                st.markdown(f"- {member}: {name}")
+        
+        # Modularity explanation
+        st.info("""
+        **📚 What is Modularity?**
+        
+        Modularity measures how well the network divides into communities. 
+        - **Score > 0.3**: Strong community structure
+        - **Score 0.1-0.3**: Moderate community structure  
+        - **Score < 0.1**: Weak community structure
+        
+        The Louvain algorithm optimizes modularity to find natural clusters.
+        """)
 
 
 if __name__ == "__main__":
